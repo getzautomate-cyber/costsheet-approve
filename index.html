@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
 <title>Cost Sheet</title>
 <style>
   * { box-sizing: border-box; }
@@ -23,6 +24,19 @@
   #go.reject { background: #B91C1C; }
   #swap { margin-top: 12px; padding: 6px 0; border: 0; background: none; color: #1B5E50; text-decoration: underline; font-size: 14px; }
   #msg { margin: 16px 0 0; font-size: 15px; } #msg.err { color: #B91C1C; } #msg.ok { color: #166534; font-weight: 600; }
+  main.wide { max-width: 900px; }
+  .field { margin-bottom: 14px; } .hint { margin: 0 0 16px; font-size: 14px; color: #475569; }
+  .pin { letter-spacing: 6px; font-size: 20px; }
+  .check { display: flex; align-items: center; gap: 8px; font-weight: 400; margin-bottom: 16px; } .check input { width: 18px; height: 18px; margin: 0; }
+  .main { width: 100%; padding: 13px; border: 0; color: #fff; font-weight: 700; background: #0F3D3A; }
+  .link { padding: 8px 0; border: 0; background: none; color: #1B5E50; text-decoration: underline; font-size: 14px; }
+  #pages { overflow: auto; max-height: 70vh; background: #64748B; border-radius: 8px; padding: 8px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #pages canvas { display: block; margin: 0 auto 8px; background: #fff; }
+  .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 13px; color: #475569; } .bar span { flex: 1; } .bar button { padding: 6px 14px; border: 1px solid #94A3B8; background: #fff; }
+  #files { margin: 12px 0 0; padding: 0; list-style: none; font-size: 14px; }
+  #whoBox { border-top: 1px solid #E2E8F0; margin-top: 20px; padding-top: 8px; font-size: 13px; color: #526070; }
+  #swap { width: 100%; margin-top: 10px; padding: 12px; border: 2px solid #B91C1C; background: #fff; color: #B91C1C; font-weight: 700; font-size: 16px; text-decoration: none; }
+  @media print { body { display: none !important; } }
   :focus-visible { outline: 3px solid #1B6F5C; outline-offset: 2px; }
   [hidden] { display: none !important; }
 </style>
@@ -33,6 +47,31 @@
   <section>
     <h1 id="title">Loading the cost sheet…</h1>
     <dl id="info" hidden></dl>
+    <form id="inBox" hidden>
+      <p class="hint">Sign in with your Hub password. This phone or computer stays signed in for 7 days.</p>
+      <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="username" placeholder="you@getzhealthcare.com"></div>
+      <div class="field"><label for="pass">Hub password</label><input id="pass" type="password" autocomplete="current-password"></div>
+      <label class="check"><input id="show" type="checkbox">Show password</label>
+      <button class="main">Sign in</button>
+    </form>
+    <form id="pinBox" hidden>
+      <p class="hint">Enter your PIN to see the cost sheet. It stays open for 10 minutes.</p>
+      <div class="field"><label for="pin">6-digit PIN</label><input id="pin" class="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>
+      <button class="main">Open cost sheet</button>
+      <button type="button" class="link" id="forgot">Forgot your PIN?</button>
+    </form>
+    <form id="setBox" hidden>
+      <p class="hint">Choose 6 numbers. Do not use your birthday.</p>
+      <div class="field"><label for="pass2">Your Hub password</label><input id="pass2" type="password" autocomplete="current-password"></div>
+      <div class="field"><label for="new1">New PIN</label><input id="new1" class="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>
+      <div class="field"><label for="new2">New PIN again</label><input id="new2" class="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></div>
+      <button class="main">Save PIN</button>
+    </form>
+    <div id="sheet" hidden>
+      <div class="bar"><span id="ref"></span><button type="button" id="zout" aria-label="Zoom out">−</button><button type="button" id="zin" aria-label="Zoom in">+</button></div>
+      <div id="pages"></div>
+      <ul id="files"></ul>
+    </div>
     <div id="form" hidden>
       <div id="jobBox" hidden><label for="job">Job No. from NAV</label><input id="job" type="text" maxlength="40" autocomplete="off" autocapitalize="characters"></div>
       <div id="custBox" hidden><label for="cno">Customer No. from NAV (not the Contact No.)</label><input id="cno" type="text" maxlength="20" autocomplete="off" autocapitalize="characters"><label for="cname">Customer Name from NAV</label><input id="cname" type="text" maxlength="200" autocomplete="off"></div>
@@ -41,6 +80,7 @@
       <button id="swap" type="button"></button>
     </div>
     <p id="msg" role="status" aria-live="polite"></p>
+    <div id="whoBox" hidden><span id="who"></span> <button type="button" class="link" id="out">Sign out</button></div>
   </section>
 </main>
 <script>
@@ -49,38 +89,211 @@ const $ = id => document.getElementById(id);
 const q = new URLSearchParams(location.hash.length > 1 ? location.hash.slice(1) : location.search);
 const link = { req: q.get('req') || '', stage: q.get('stage') || '', rev: q.get('rev') || '0', token: q.get('token') || '' };
 const jobMode = q.get('d') === 'j';
-let rejecting = q.get('d') === 'r';
+let view = null, pass = '', timer = 0, zoom = 1;
+const KEY = 'ghc_approve_session', MAIL = 'ghc_approve_email';
+const store = { get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }, set(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) {} } };
+let session = store.get(KEY);
+if (window.top !== window.self) document.documentElement.hidden = true;   // never inside someone else's page
 let needCustomer = false;
 
 // credentials:'omit' keeps every Google sign-in out of the request, so Google never redirects it to /u/N/.
 async function call(action, extra) {
-  const r = await fetch(API, { method: 'POST', credentials: 'omit', keepalive: true,
-    body: new URLSearchParams({ action, ...link, ...extra }) });
+  const r = await fetch(API, { method: 'POST', credentials: 'omit',
+    body: new URLSearchParams({ action, ...link, ...(jobMode ? {} : { session }), ...extra }) });
   return r.json();
 }
 function say(text, cls) { $('msg').textContent = text; $('msg').className = cls || ''; }
-function mode() {
-  $('go').textContent = rejecting ? 'Confirm reject' : 'Confirm approve';
-  $('go').className = rejecting ? 'reject' : '';
-  $('whyLabel').textContent = rejecting ? 'Reason (required)' : 'Comment (optional)';
-  $('swap').textContent = rejecting ? 'Approve instead' : 'Reject instead';
-  say('');
-}
 function stop(title, text) { $('title').textContent = title; $('form').hidden = true; say(text, 'err'); }
+
+// ---- steps: sign in, PIN, cost sheet ----
+const STEPS = ['inBox', 'pinBox', 'setBox', 'sheet', 'form'];
+function step(ids, focus) {
+  for (const x of STEPS) $(x).hidden = !ids.includes(x);
+  document.querySelector('main').className = ids.includes('sheet') ? 'wide' : '';
+  if (!ids.includes('sheet')) { clearTimeout(timer); view = null; pass = ''; $('pages').innerHTML = ''; $('files').innerHTML = ''; }
+  for (const x of ['pass', 'pin', 'pass2', 'new1', 'new2']) $(x).value = '';
+  say(''); if (focus) $(focus).focus();
+}
+function signIn(text) {
+  session = ''; store.set(KEY, ''); $('whoBox').hidden = true;
+  $('title').textContent = 'Cost sheet approval'; $('email').value = store.get(MAIL);
+  step(['inBox'], $('email').value ? 'pass' : 'email'); if (text) say(text, 'err');
+}
+function askPin(text) { step(['pinBox'], 'pin'); if (text) say(text, 'err'); }
+function setPin(text) { step(['setBox'], 'pass2'); if (text) say(text, 'err'); }
+// Runs one server call for a form or button. Returns null when the answer was already dealt with.
+async function ask(btn, action, extra, busy) {
+  btn.disabled = true; say(busy || 'Please wait…');
+  let d;
+  try { d = await call(action, extra); } catch (e) { btn.disabled = false; say(action === 'cspage_decide' ? 'We could not confirm that this was saved. Reload the page to see the current status.' : 'Could not reach the Operations Hub. Check your connection and try again.', 'err'); return null; }
+  btn.disabled = false;
+  if (!d.error) { say(''); return d; }
+  if (d.signIn) signIn(d.error); else if (d.stop) { step([]); stop('No decision needed here', d.error); }
+  else if (d.needPin) setPin(d.error); else if (d.again) askPin(d.error); else say(d.error, 'err');
+  if (d.goHub) { const a = document.createElement('a'); a.href = 'hub.html'; a.textContent = ' Open the Hub'; $('msg').append(a); }
+  return null;
+}
+async function start() {
+  const d = await ask($('out'), 'cspage_state', {}, 'Loading…');
+  if (!d) return;
+  $('title').textContent = 'Cost Sheet ' + d.costNo + ': ' + d.stage + ' approval';
+  $('who').textContent = 'Signed in as ' + d.name + '.'; $('whoBox').hidden = false;
+  if (d.pin === 'set') askPin(); else setPin(d.pin === 'locked' ? 'Your PIN is locked. Set a new one.' : ''); 
+}
+$('inBox').onsubmit = async e => {
+  e.preventDefault();
+  const email = $('email').value.trim(), password = $('pass').value;
+  if (!email || !password) { say('Enter your email and Hub password.', 'err'); return; }
+  const d = await ask(e.submitter || $('inBox').querySelector('.main'), 'cspage_login', { email, password }, 'Signing in…');
+  if (!d) return;
+  session = d.session; store.set(KEY, session); store.set(MAIL, email); $('pass').value = ''; start();
+};
+$('pinBox').onsubmit = async e => {
+  e.preventDefault();
+  const pin = $('pin').value;
+  if (!/^\d{6}$/.test(pin)) { say('Enter your 6-digit PIN.', 'err'); $('pin').focus(); return; }
+  const d = await ask($('pinBox').querySelector('.main'), 'cspage_open', { pin }, 'Opening the cost sheet…');
+  if (!d) { $('pin').value = ''; return; }
+  step(['sheet', 'form']); view = d; pass = d.pass; zoom = 1;
+  $('ref').textContent = 'Ref ' + d.code;
+  for (const f of d.files) {
+    const li = document.createElement('li'), b = document.createElement('button');
+    b.type = 'button'; b.className = 'link'; b.textContent = 'Price file: ' + f.name; b.onclick = () => openFile(b, f); li.append(b); $('files').append(li);
+  }
+  timer = setTimeout(() => askPin('The 10 minutes are over. Enter your PIN again.'), 10 * 60000);
+  $('why').value = ''; $('go').textContent = 'Approve'; $('swap').textContent = 'Reject'; $('whyLabel').textContent = 'Comment (required to reject)'; draw(); window.scrollTo(0, 0);
+};
+$('setBox').onsubmit = async e => {
+  e.preventDefault();
+  const password = $('pass2').value, pin = $('new1').value;
+  if (!/^\d{6}$/.test(pin)) { say('The PIN must be 6 numbers.', 'err'); return; }
+  if (pin !== $('new2').value) { say('The two PINs are not the same.', 'err'); return; }
+  if (await ask($('setBox').querySelector('.main'), 'cspage_setpin', { password, pin }, 'Saving…')) { askPin(); say('PIN saved. Now enter it to open the cost sheet.', 'ok'); }
+};
+async function openFile(b, f) {
+  const d = await ask(b, 'cspage_file', { pass, url: f.url }, 'Opening the file…');
+  if (!d) return;
+  const bin = atob(d.dataB64), bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+  const show = /^(application\/pdf|image\/(png|jpeg|gif|webp))$/.test(d.mime);   // anything else is only downloaded, never run
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([bytes], { type: show ? d.mime : 'application/octet-stream' }));
+  a.textContent = (show ? 'Open ' : 'Download ') + d.name;
+  if (show) { a.target = '_blank'; a.rel = 'noopener'; } else a.download = d.name;
+  b.after(a); b.hidden = true; a.focus();
+}
+$('show').onchange = e => { $('pass').type = e.target.checked ? 'text' : 'password'; };
+$('forgot').onclick = () => setPin();
+$('out').onclick = () => signIn();
+$('zin').onclick = () => { zoom = Math.min(3, zoom + .5); draw(); };
+$('zout').onclick = () => { zoom = Math.max(1, zoom - .5); draw(); };
+for (const ev of ['contextmenu', 'dragstart']) $('pages').addEventListener(ev, e => e.preventDefault());
+let sizing = 0; window.addEventListener('resize', () => { clearTimeout(sizing); sizing = setTimeout(draw, 200); });
+
+// ---- the same picture drawing as in the Hub ----
+const CS_VIEW_W = 800, CS_VIEW_H = 1131, CS_VIEW_PAD = 36, CS_VIEW_MINUTES = 10;
+const CS_VIEW_FONT = '"Noto Sans Thai", "Leelawadee UI", Thonburi, Tahoma, Arial, sans-serif';
+    function csViewWrap(ctx, text, width) {
+      const lines = [];
+      String(text).split('\n').forEach(function (part) {
+        let words;
+        try { words = Array.from(new Intl.Segmenter('th', { granularity: 'word' }).segment(part), function (s) { return s.segment; }); }
+        catch (e) { words = part.split(/(\s+)/); }
+        let line = '';
+        words.forEach(function (w) {
+          if (ctx.measureText(line + w).width <= width) { line += w; return; }
+          if (line.trim()) { lines.push(line.replace(/\s+$/, '')); line = ''; }
+          w = w.replace(/^\s+/, '');
+          if (ctx.measureText(w).width <= width) { line = w; return; }
+          (w.match(/[\s\S][\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]*/g) || []).forEach(function (ch) {
+            if (line && ctx.measureText(line + ch).width > width) { lines.push(line); line = ''; }
+            line += ch;
+          });
+        });
+        lines.push(line.replace(/\s+$/, ''));
+      });
+      return lines;
+    }
+    function csViewLayout(ctx, blocks) {
+      const pages = [[]], W = CS_VIEW_W - CS_VIEW_PAD * 2, bottom = CS_VIEW_H - CS_VIEW_PAD;
+      let y = CS_VIEW_PAD;
+      const font = function (size, bold) { return (bold ? '700 ' : '400 ') + size + 'px ' + CS_VIEW_FONT; };
+      const room = function (h) { if (y + h > bottom && y > CS_VIEW_PAD) { pages.push([]); y = CS_VIEW_PAD; } };
+      const put = function (o) { pages[pages.length - 1].push(o); };
+      const textBlock = function (text, size, bold, color, before, keep, right) {
+        ctx.font = font(size, bold);
+        const ls = csViewWrap(ctx, text, W), lh = size * 1.5;
+        y += y > CS_VIEW_PAD ? before : 0;
+        room(lh + (keep || 0));
+        ls.forEach(function (t) { room(lh); put({ x: right ? CS_VIEW_W - CS_VIEW_PAD : CS_VIEW_PAD, y: y + lh / 2, text: t, font: font(size, bold), color: color, align: right ? 'right' : 'left' }); y += lh; });
+      };
+      blocks.forEach(function (b) {
+        if (b.t === 'rev') return textBlock(b.text, 16, true, '#B91C1C', 0, 0, true);
+        if (b.t === 'title') { textBlock(b.text, 19, true, '#0F172A', 0); y += 4; return; }
+        if (b.t === 'h') return textBlock(b.text, 14, true, b.red ? '#B91C1C' : '#0F172A', 12, 40);
+        if (b.t === 'p') return textBlock(b.text, 12.5, false, b.red ? '#B91C1C' : '#0F172A', 0);
+        const sum = b.w.reduce(function (a, n) { return a + n; }, 0), lh = 17;
+        b.rows.forEach(function (row, r) {
+          const bold = (b.head && r === 0) || (b.bold || []).indexOf(r) !== -1;
+          ctx.font = font(12, bold);
+          const cells = row.map(function (t, c) { return csViewWrap(ctx, t, W * b.w[c] / sum - 12); });
+          const h = Math.max.apply(null, cells.map(function (l) { return l.length; })) * lh + 7;
+          room(h);
+          let x = CS_VIEW_PAD;
+          cells.forEach(function (ls, c) {
+            const w = W * b.w[c] / sum, right = r > 0 || !b.head ? (b.right || []).indexOf(c) !== -1 : false;
+            put({ box: [x, y, w, h], fill: (b.bg && b.bg[r]) || (b.head && r === 0 ? '#F1F4F9' : '') });
+            ls.forEach(function (t, k) { put({ x: right ? x + w - 6 : x + 6, y: y + 3.5 + lh * (k + 0.5), text: t, font: font(12, bold), color: '#0F172A', align: right ? 'right' : 'left' }); });
+            x += w;
+          });
+          y += h;
+        });
+        y += 4;
+      });
+      return pages;
+    }
+    function csViewMark(ctx, text) {
+      ctx.save();
+      ctx.font = '700 17px ' + CS_VIEW_FONT; ctx.fillStyle = 'rgba(15, 23, 42, 0.13)'; ctx.textAlign = 'center';
+      ctx.rotate(-Math.PI / 9);
+      for (let r = 0, y = -260; y < CS_VIEW_H + 320; y += 62, r++) for (let x = -460 + (r % 2) * 95; x < CS_VIEW_W + 320; x += 190) ctx.fillText(text, x, y);
+      ctx.restore();
+    }
+function draw() {
+  if (!view) return;
+  const box = $('pages'), pages = csViewLayout(document.createElement('canvas').getContext('2d'), view.blocks), cssW = (box.clientWidth - 16) * zoom;
+  const px = Math.min(cssW / CS_VIEW_W * (window.devicePixelRatio || 1), 3.2);
+  box.innerHTML = '';
+  pages.forEach((items, n) => {
+    const cv = document.createElement('canvas'), ctx = cv.getContext('2d');
+    cv.width = Math.round(CS_VIEW_W * px); cv.height = Math.round(CS_VIEW_H * px);
+    cv.style.width = cssW + 'px'; cv.style.height = cssW * CS_VIEW_H / CS_VIEW_W + 'px';
+    cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', 'Cost sheet ' + view.costNo + ', page ' + (n + 1) + ' of ' + pages.length);
+    ctx.scale(px, px); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, CS_VIEW_W, CS_VIEW_H); ctx.textBaseline = 'middle';
+    items.forEach(o => { if (o.box && o.fill) { ctx.fillStyle = o.fill; ctx.fillRect(...o.box); } });
+    csViewMark(ctx, 'Ref ' + view.code);
+    items.forEach(o => {
+      if (o.box) { ctx.strokeStyle = '#94A3B8'; ctx.lineWidth = .6; ctx.strokeRect(...o.box); return; }
+      ctx.font = o.font; ctx.fillStyle = o.color; ctx.textAlign = o.align; ctx.fillText(o.text, o.x, o.y);
+    });
+    ctx.font = '400 10px ' + CS_VIEW_FONT; ctx.fillStyle = '#64748B'; ctx.textAlign = 'right';
+    ctx.fillText('Page ' + (n + 1) + ' of ' + pages.length + '  \u00b7  Ref ' + view.code, CS_VIEW_W - CS_VIEW_PAD, CS_VIEW_H - 16);
+    box.append(cv);
+  });
+}
 
 async function load() {
   if (!link.req || !link.token) return stop('This link is incomplete', 'Open the Approve or Reject button from the email again.');
+  if (!jobMode) return session ? start() : signIn();
   let d;
-  try { d = await call(jobMode ? 'cspage_jobinfo' : 'cspage_info'); } catch (e) { return stop('Could not reach the Operations Hub', 'Check your connection and reload this page.'); }
+  try { d = await call('cspage_jobinfo'); } catch (e) { return stop('Could not reach the Operations Hub', 'Check your connection and reload this page.'); }
   if (d.error) return stop(d.title || 'No decision needed here', d.error);
-  $('title').textContent = 'Cost Sheet ' + d.costNo + (jobMode ? ': enter the Job No.' : ': ' + d.stage + ' approval');
+  $('title').textContent = 'Cost Sheet ' + d.costNo + ': enter the Job No.';
   for (const [k, v] of d.rows) {
     const t = document.createElement('dt'), x = document.createElement('dd');
     t.textContent = k; x.textContent = v; $('info').append(t, x);
   }
   $('info').hidden = false; $('form').hidden = false;
-  if (jobMode) { $('jobBox').hidden = false; $('whyBox').hidden = $('swap').hidden = true; $('go').textContent = 'Save Job No.'; needCustomer = !!d.needCustomer; $('custBox').hidden = !needCustomer; $('job').focus(); }
-  else mode();
+  $('jobBox').hidden = false; $('whyBox').hidden = $('swap').hidden = true; $('go').textContent = 'Save Job No.'; needCustomer = !!d.needCustomer; $('custBox').hidden = !needCustomer; $('job').focus();
 }
 async function saveJob() {
   const jobNo = $('job').value.trim();
@@ -95,25 +308,26 @@ async function saveJob() {
   $('form').hidden = true; say('Job No. ' + jobNo + ' is saved. The requester has been told. You can close this page.', 'ok');
 }
 $('job').onkeydown = e => { if (e.key === 'Enter' && !$('go').disabled) saveJob(); };
-$('swap').onclick = () => { rejecting = !rejecting; mode(); };
-$('go').onclick = async () => {
-  if (jobMode) return saveJob();
+$('go').onclick = () => jobMode ? saveJob() : decide(false);
+$('swap').onclick = () => decide(true);
+async function decide(reject) {
+  if (!view) return;   // no decision without the cost sheet on screen
   const comment = $('why').value.trim();
-  if (rejecting && comment.length < 3) { say('Write a reason to reject.', 'err'); $('why').focus(); return; }
-  $('go').disabled = $('swap').disabled = true; say('Saving…');
-  let d;
-  try { d = await call('cspage_decide', { decision: rejecting ? 'Rejected' : 'Approved', comment }); }
-  catch (e) { say('We could not confirm that this was saved. Reload the page to see the current status.', 'err'); return; }
-  if (d.error) { say(d.error, 'err'); $('go').disabled = $('swap').disabled = false; return; }
-  $('form').hidden = true;
-  const done = rejecting ? 'Rejected. Your reason is recorded.' : 'Approved. ';
-  say(done + (rejecting ? '' : 'Adding your signature to the PDF…'), 'ok');
+  if (reject && comment.length < 3) { say('Write a reason to reject.', 'err'); $('why').focus(); return; }
+  if (!confirm((reject ? 'Reject' : 'Approve') + ' Cost Sheet ' + view.costNo + '?')) return;
+  $('go').disabled = $('swap').disabled = true;
+  const d = await ask(reject ? $('swap') : $('go'), 'cspage_decide', { decision: reject ? 'Rejected' : 'Approved', comment, pass }, 'Saving…');
+  $('go').disabled = $('swap').disabled = false;
+  if (!d) return;
+  step([]);
+  const done = reject ? 'Rejected. Your reason is recorded.' : 'Approved.';
+  say(done + (reject ? '' : ' Adding your signature to the PDF…'), 'ok');
   try {
     const f = await call('cspage_finish');
     if (f.error) say(done + ' ' + f.error, 'err');
-    else say(rejecting ? done + ' You can close this page.' : 'Approved. The PDF and notifications are done. You can close this page.', 'ok');
-  } catch (e) { say(done + ' The PDF and emails are still being processed. You can close this page.', 'ok'); }
-};
+    else say(done + (reject ? '' : ' The signed copy and the emails are done.') + ' You can close this page.', 'ok');
+  } catch (e) { say(done + ' The signed copy and the emails are still being made. You can close this page.', 'ok'); }
+}
 load();
 </script>
 </body>

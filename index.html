@@ -35,6 +35,7 @@
     <dl id="info" hidden></dl>
     <div id="form" hidden>
       <div id="jobBox" hidden><label for="job">Job No. from NAV</label><input id="job" type="text" maxlength="40" autocomplete="off" autocapitalize="characters"></div>
+      <div id="custBox" hidden><label for="cno">Customer No. from NAV (not the Contact No.)</label><input id="cno" type="text" maxlength="20" autocomplete="off" autocapitalize="characters"><label for="cname">Customer Name from NAV</label><input id="cname" type="text" maxlength="200" autocomplete="off"></div>
       <div id="whyBox"><label for="why" id="whyLabel"></label><textarea id="why" rows="3"></textarea></div>
       <button id="go" type="button"></button>
       <button id="swap" type="button"></button>
@@ -49,6 +50,7 @@ const q = new URLSearchParams(location.hash.length > 1 ? location.hash.slice(1) 
 const link = { req: q.get('req') || '', stage: q.get('stage') || '', rev: q.get('rev') || '0', token: q.get('token') || '' };
 const jobMode = q.get('d') === 'j';
 let rejecting = q.get('d') === 'r';
+let needCustomer = false;
 
 // credentials:'omit' keeps every Google sign-in out of the request, so Google never redirects it to /u/N/.
 async function call(action, extra) {
@@ -77,15 +79,17 @@ async function load() {
     t.textContent = k; x.textContent = v; $('info').append(t, x);
   }
   $('info').hidden = false; $('form').hidden = false;
-  if (jobMode) { $('jobBox').hidden = false; $('whyBox').hidden = $('swap').hidden = true; $('go').textContent = 'Save Job No.'; $('job').focus(); }
+  if (jobMode) { $('jobBox').hidden = false; $('whyBox').hidden = $('swap').hidden = true; $('go').textContent = 'Save Job No.'; needCustomer = !!d.needCustomer; $('custBox').hidden = !needCustomer; $('job').focus(); }
   else mode();
 }
 async function saveJob() {
   const jobNo = $('job').value.trim();
   if (!jobNo) { say('Enter the Job No.', 'err'); $('job').focus(); return; }
+  const customerNo = $('cno').value.trim(), customerName = $('cname').value.trim();
+  if (needCustomer && (!customerNo || !customerName)) { say('Enter the Customer No. and Customer Name.', 'err'); $(customerNo ? 'cname' : 'cno').focus(); return; }
   $('go').disabled = true; say('Saving…');
   let d;
-  try { d = await call('cspage_job', { jobNo }); }
+  try { d = await call('cspage_job', needCustomer ? { jobNo, customerNo, customerName } : { jobNo }); }
   catch (e) { say('We could not confirm that this was saved. Reload the page to see the current status.', 'err'); return; }
   if (d.error) { $('go').disabled = false; say(d.error, 'err'); return; }
   $('form').hidden = true; say('Job No. ' + jobNo + ' is saved. The requester has been told. You can close this page.', 'ok');
